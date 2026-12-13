@@ -1264,3 +1264,69 @@ export async function setInferenceSource(
 export const stageInferenceSource = (
   src: InferenceSource & { apiKey?: string },
 ): Promise<void> => setInferenceSource(src, { pending: true });
+
+// ---------------------------------------------------------------------------
+// Studio Blck hub (Dashboard page: today's brief, tasks, projects)
+// ---------------------------------------------------------------------------
+
+export interface HubTaskBlock {
+  start: string;
+  end: string;
+}
+
+export interface HubTask {
+  id: string;
+  title: string;
+  status: string;
+  deadline: string | null;
+  duration_minutes: number;
+  priority: string;
+  soft_deadline: boolean;
+  overflow: boolean;
+  blocks: HubTaskBlock[];
+}
+
+export interface HubAsanaTask {
+  asana_gid: string;
+  title: string;
+  due_on: string | null;
+  overdue: boolean;
+  projects: string[];
+  url: string;
+}
+
+export interface HubProject {
+  name: string;
+  stage: string | null;
+  type: string | null;
+  status: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  tasks_open: number;
+  tasks_done: number;
+  url: string;
+}
+
+export interface HubBrief {
+  type: string;
+  plan_date: string;
+  saved_at: string;
+  body_markdown: string;
+  flags: string[];
+}
+
+export interface HubTodayData {
+  ok: boolean;
+  error?: string;
+  list_tasks?: { scheduled: HubTask[]; asana: HubAsanaTask[]; asana_ready: boolean } | null;
+  list_projects?: { projects: HubProject[] } | null;
+  get_latest_brief?: HubBrief | null;
+}
+
+/** Tasks, projects and the latest daily brief from the Studio Blck hub,
+ * in one round trip via the local server's /api/hub/today proxy. */
+export async function fetchHubToday(): Promise<HubTodayData> {
+  const res = await apiFetch('/api/hub/today');
+  if (!res.ok) throw new Error(`Failed to fetch hub data: ${res.status}`);
+  return res.json();
+}

@@ -14,6 +14,12 @@ build/
 venv/
 env/
 
+# Trained wake-word model and its voice-print verifier - local, personal
+# artifacts (ported from the Halo voice project, same gitignore precedent
+# there), not something to publish into a fork of a public repo.
+models/*.onnx
+models/*.pkl
+
 # IDE
 .idea/
 .vscode/

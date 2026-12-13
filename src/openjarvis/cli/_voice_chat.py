@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import queue
 import re
+import select
+import sys
 import threading
 from typing import Any, Optional
 
@@ -198,14 +200,62 @@ class VoiceSession:
         self._tts_backend = None
 
 
-def read_voice_input(console: Any, session: VoiceSession) -> Optional[str] | object:
-    """Accept a typed command/message, or record after an empty submission."""
-    try:
-        typed = input("You> [type, or press Enter to speak] ")
-    except (EOFError, KeyboardInterrupt):
-        return VOICE_EXIT
-    typed = typed.strip()
-    return typed if typed else record_voice(console, session)
+def read_voice_input(
+    console: Any,
+    session: VoiceSession,
+    listener: Any = None,
+) -> Optional[str] | object:
+    """Accept a typed command/message, or record after an empty submission.
+
+    With `listener` given, the wake word is a third, always-available way
+    in on top of the two above - raced against stdin rather than replacing
+    them, so typing and press-Enter-to-speak keep working exactly as
+    before even with the wake word on. That matters because the wake word
+    can't yet tell background noise from a real "Halo" - it's an addition
+    to lean on when it's reliable enough, not the only way in.
+    """
+    if listener is None:
+        try:
+            typed = input("You> [type, or press Enter to speak] ")
+        except (EOFError, KeyboardInterrupt):
+            return VOICE_EXIT
+        typed = typed.strip()
+        return typed if typed else record_voice(console, session)
+
+    # listener already owns the one mic stream for this session (its own
+    # sd.InputStream, opened once at startup). Pressing Enter must record
+    # through that SAME stream via _record_via_listener, never through
+    # record_voice()'s separate record_until_silence() stream - two
+    # concurrent input streams on one device is exactly the device-
+    # contention problem WakeWordListener exists to avoid, and opening a
+    # second one here broke the first (surfaced as a CoreAudio
+    # "err='-50'" and the wake word going silent for the rest of the
+    # session).
+    print('You> [type, press Enter to speak, or say "Halo"] ', end="", flush=True)
+    while True:
+        try:
+            ready, _, _ = select.select([sys.stdin], [], [], 0.15)
+        except KeyboardInterrupt:
+            return VOICE_EXIT
+        if ready:
+            try:
+                line = sys.stdin.readline()
+            except KeyboardInterrupt:
+                return VOICE_EXIT
+            if line == "":  # EOF (stdin closed)
+                return VOICE_EXIT
+            typed = line.strip()
+            if typed:
+                return typed
+            print()
+            return _record_via_listener(console, session, listener)
+        try:
+            woke = listener.wait_for_wake(timeout=0.15)
+        except KeyboardInterrupt:
+            return VOICE_EXIT
+        if woke:
+            print()  # move off the prompt line before the recording output below
+            return _record_via_listener(console, session, listener)
 
 
 def record_voice(
@@ -243,6 +293,49 @@ def record_voice(
     try:
         result = backend.transcribe(
             audio_bytes, format="wav", language=active_session.get_stt_language()
+        )
+        text = result.text.strip()
+        if text:
+            console.print(f"[bold]You (voice):[/bold] {_terminal_safe_text(text)}")
+            return text
+        console.print("[dim]Nothing heard — try again.[/dim]")
+        return None
+    except Exception as exc:
+        console.print(f"[red]Transcription error: {_terminal_safe_text(exc)}[/red]")
+        return None
+
+
+def _record_via_listener(
+    console: Any,
+    session: VoiceSession,
+    listener: Any,
+) -> Optional[str] | object:
+    """Record a command on the listener's own already-open mic stream -
+    whether triggered by the wake word firing or by pressing Enter - and
+    transcribe it. Never opens a second stream (see read_voice_input)."""
+    from openjarvis.voice.wake_word import play_chime, samples_to_wav_bytes
+
+    play_chime()
+    samples = listener.record_command()
+    if samples.size == 0:
+        console.print("[dim]Nothing heard — try again.[/dim]")
+        return None
+
+    backend = session.get_stt_backend()
+    if backend is None:
+        console.print(
+            "[red]No speech-to-text backend available. "
+            "Install the voice dependencies with: "
+            "pip install 'OpenJarvis[speech]', or configure a healthy "
+            "OpenAI/Deepgram backend.[/red]"
+        )
+        return VOICE_EXIT
+
+    console.print("[dim]Transcribing…[/dim]")
+    try:
+        audio_bytes = samples_to_wav_bytes(samples)
+        result = backend.transcribe(
+            audio_bytes, format="wav", language=session.get_stt_language()
         )
         text = result.text.strip()
         if text:
@@ -395,4 +488,10 @@ def _play_pipelined(
             producer.join(timeout=0.25)
 
 
-__all__ = ["VOICE_EXIT", "VoiceSession", "read_voice_input", "record_voice", "speak"]
+__all__ = [
+    "VOICE_EXIT",
+    "VoiceSession",
+    "read_voice_input",
+    "record_voice",
+    "speak",
+]

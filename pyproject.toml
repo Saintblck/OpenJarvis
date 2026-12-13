@@ -195,6 +195,15 @@ speech = [
     "soundfile>=0.12",
 ]
 speech-deepgram = ["deepgram-sdk>=3.0"]
+# Ambient wake-word listening, ported from the Halo voice project - not an
+# upstream OpenJarvis capability. openWakeWord scores incoming audio for the
+# trained "Halo" model; silero-vad decides when a command's finished once
+# the wake word's fired, same as speech/voice_io.py's own silence detection
+# but gated on real speech rather than amplitude alone.
+speech-wakeword = [
+    "openwakeword>=0.6.0",
+    "silero-vad[onnx-cpu]>=6.3",
+]
 eval-wandb = ["wandb>=0.17"]
 eval-sheets = ["gspread>=6.0", "google-auth>=2.0"]
 mining-pearl-cpu = [
